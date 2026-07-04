@@ -8,17 +8,38 @@ Replacing the FFT-based Poisson solver in OpenROAD's RePlAce global placer with 
 
 ## Results summary
 
-| Grid size | FFT solver (ms/iter) | ML solver (ms/iter) | Ratio |
-|-----------|---------------------|---------------------|-------|
-| 256²      | 2.1                 | 46.9                | 22.3× |
-| 512²      | 5.6                 | 117.3               | 20.9× |
-| 1024²     | 23.0                | 184.4               | 8.0×  |
-| 2048²     | 92.4                | 431.6               | 4.7×  |
-| 4096²     | 446.8               | 1928.7              | 4.3×  |
+| Grid size | FFT wall (s) | ML wall (s) | Slowdown |
+|-----------|-------------|-------------|----------|
+| 256²      | 167.3       | 276.8       | 1.65×    |
+| 512²      | 178.4       | 337.6       | 1.89×    |
+| 1024²     | 338.5       | 674.7       | 1.99×    |
+| 2048²     | 720.5       | 1,576.0     | 2.19×    |
+| 4096²     | 1,816.9     | 4,159.9     | 2.29×    |
 
-The ML solver does not reach FFT parity at any practical grid size. The bottleneck is GPU compute (99–100% SM utilisation on an RTX 6000 Ada), not IPC or memory transfer. Eliminating the Python subprocess IPC in favour of in-process C++ inference is the primary lever for a future crossover at large grid sizes.
+*(ISPD18 test5, wall-clock scaling sweep, means over 3–4 runs.)*
 
-Placement quality (HPWL) matches or improves on the FFT baseline in two of three holdout designs at 512² grid.
+The placement is slower end to end at every grid size tested for this implementation, and the gap
+widens with grid size. This is driven almost entirely by the current
+prototype's implementation, not the model itself: the C++ placer blocks on a
+pipe read while a separate Python process runs inference, and this IPC wait
+accounts for 90–96% of the ML solver's per-iteration cost. The GPU forward
+pass alone is a small fraction of that (~106 ms of ~1,369 ms at 512²).
+
+The underlying "pure" solver cost (ML inference divided by the estimated FFT
+solve cost, with shared framework overhead subtracted from both) tells a more
+favourable story and narrows toward parity as grid size grows, though
+non-monotonically: 2.99× → 3.71× → 2.24× → 2.40× → 1.14× (256² to 4096²).
+Eliminating the IPC boundary via in-process inference (LibTorch or ONNX
+Runtime) is projected to bring the model to parity with FFT at 2048² and
+below; model compression to 6–8M parameters would widen that margin further.
+See `docs/crossover-analysis.md` for the full projection.
+
+Placement quality (HPWL) is mixed: on the six training-distribution ISPD 2018
+designs, ML achieves lower HPWL on four of six; on the three ISPD 2018
+holdout designs, FFT is lower on all three. All eleven benchmarks evaluated
+(nine ISPD 2018 designs plus two ISPD 2019 designs, including a 360,000
+instance design not seen during training) converge to target density
+overflow with the ML solver as the sole Poisson backend.
 
 ---
 
